@@ -1,0 +1,1276 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="MP3 편집기">
+    <link id="app-favicon" rel="icon" type="image/png">
+    <link id="app-touch-icon" rel="apple-touch-icon" sizes="512x512">
+    <title>MP3 구간 편집기</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MP3 인코딩 라이브러리 (lamejs) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            touch-action: manipulation;
+        }
+        /* 파형 캔버스 컨테이너 스타일 */
+        #waveform-container {
+            position: relative;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        /* 드래그 핸들 터치 영역 확보 */
+        .trim-handle {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-between">
+
+    <!-- 상단 헤더 -->
+    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-20">
+        <div class="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <!-- 시안 2-D 앱 아이콘 -->
+                <div class="w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-indigo-500/25 shrink-0 border border-indigo-400/25">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" class="w-full h-full block">
+                        <defs>
+                            <linearGradient id="headerBg2d" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#4F46E5"/>
+                                <stop offset="100%" stop-color="#0F172A"/>
+                            </linearGradient>
+                        </defs>
+                        <rect width="512" height="512" fill="url(#headerBg2d)"/>
+                        <rect x="64" y="92" width="268" height="114" rx="28" fill="#0F172A" stroke="#818CF8" stroke-width="6"/>
+                        <text x="198" y="175" font-family="Inter, -apple-system, sans-serif" font-weight="800" font-size="76" fill="#FFFFFF" text-anchor="middle" letter-spacing="-1">MP3</text>
+                        <g transform="translate(364, 108)">
+                            <path d="M14,72 L14,14 L64,2 L64,58" fill="none" stroke="#34D399" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+                            <circle cx="2" cy="74" r="15" fill="#34D399"/>
+                            <circle cx="52" cy="60" r="15" fill="#34D399"/>
+                        </g>
+                        <g fill="#A5B4FC" opacity="0.55">
+                            <rect x="76" y="302" width="18" height="72" rx="9"/>
+                            <rect x="112" y="274" width="18" height="128" rx="9"/>
+                            <rect x="148" y="290" width="18" height="96" rx="9"/>
+                        </g>
+                        <g fill="#34D399">
+                            <rect x="216" y="268" width="18" height="140" rx="9"/>
+                            <rect x="252" y="292" width="18" height="92" rx="9"/>
+                        </g>
+                        <line x1="191" y1="242" x2="191" y2="438" stroke="#FBBF24" stroke-width="7" stroke-dasharray="12 10" stroke-linecap="round"/>
+                        <g transform="translate(356, 336) rotate(-135)">
+                            <path d="M-10,-8 L112,-40 C122,-43 128,-33 120,-24 L14,12 Z" fill="#FFFFFF"/>
+                            <path d="M-10,8 L112,40 C122,43 128,33 120,24 L14,-12 Z" fill="#CBD5E1"/>
+                            <circle cx="10" cy="0" r="7" fill="#0F172A"/>
+                            <circle cx="-45" cy="-32" r="28" fill="none" stroke="#FBBF24" stroke-width="16"/>
+                            <circle cx="-45" cy="32" r="28" fill="none" stroke="#FBBF24" stroke-width="16"/>
+                        </g>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white">MP3 구간 편집기</h1>
+                    <p class="text-xs text-slate-400">서버 전송 없이 기기에서 즉시 자르기</p>
+                </div>
+            </div>
+            <button id="btn-new-file" class="hidden shrink-0 whitespace-nowrap text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg transition">
+                다른 파일 열기
+            </button>
+        </div>
+    </header>
+
+    <!-- 메인 컨텐츠 영역 -->
+    <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-6 flex flex-col justify-center">
+        
+        <!-- 알림 메시지 배너 -->
+        <div id="toast-message" class="hidden mb-4 p-3.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 text-sm flex items-center justify-between">
+            <span id="toast-text"></span>
+            <button onclick="hideToast()" class="text-indigo-300 hover:text-white ml-3 text-xs font-semibold">닫기</button>
+        </div>
+
+        <!-- 1. 파일 업로드 영역 -->
+        <div id="upload-section" class="w-full">
+            <label for="audio-input" id="drop-zone" class="flex flex-col items-center justify-center w-full h-72 border-2 border-dashed border-slate-700 hover:border-indigo-500 rounded-2xl bg-slate-900/50 hover:bg-slate-900 transition cursor-pointer p-6 text-center group">
+                <div class="w-16 h-16 rounded-2xl bg-slate-800 group-hover:bg-indigo-600/20 flex items-center justify-center mb-4 transition">
+                    <svg class="w-8 h-8 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"></path>
+                    </svg>
+                </div>
+                <p class="text-base font-semibold text-slate-200 mb-1">오디오 파일을 선택하거나 여기로 끌어다 놓으세요</p>
+                <p class="text-xs text-slate-400">MP3, WAV, M4A, OGG 등 지원 · 파일이 외부로 업로드되지 않습니다</p>
+                <span class="mt-5 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium shadow-lg shadow-indigo-600/25 transition">
+                    파일 불러오기
+                </span>
+                <input id="audio-input" type="file" accept="audio/*" class="hidden">
+            </label>
+        </div>
+
+        <!-- 2. 로딩 스피너 -->
+        <div id="loading-section" class="hidden flex-col items-center justify-center py-16">
+            <div class="w-12 h-12 border-4 border-slate-700 border-t-indigo-500 rounded-full animate-spin mb-4"></div>
+            <p id="loading-text" class="text-sm font-medium text-slate-300">오디오 파형을 분석하는 중입니다...</p>
+        </div>
+
+        <!-- 3. 편집기 워크스페이스 -->
+        <div id="editor-section" class="hidden space-y-5">
+            
+            <!-- 파일 정보 카드 -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div class="truncate">
+                    <p id="file-name" class="text-sm font-semibold text-white truncate">track.mp3</p>
+                    <p class="text-xs text-slate-400 mt-0.5">전체 길이: <span id="total-duration" class="text-slate-300 font-mono">00:00.0</span></p>
+                </div>
+                <div class="text-right shrink-0">
+                    <span class="text-xs text-slate-400 block">선택 구간 길이</span>
+                    <span id="selected-duration" class="text-sm font-bold text-indigo-400 font-mono">00:00.0</span>
+                </div>
+            </div>
+
+            <!-- 파형 및 구간 선택 캔버스 -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <!-- 줌 컨트롤 바 -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-800/80">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs text-slate-400 whitespace-nowrap mr-0.5">파형 확대</span>
+                        <button id="btn-zoom-out" class="w-7 h-7 shrink-0 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition" title="축소">-</button>
+                        <span id="zoom-level-text" class="text-xs font-mono text-indigo-400 font-semibold w-11 text-center">1.0x</span>
+                        <button id="btn-zoom-in" class="w-7 h-7 shrink-0 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition" title="확대">+</button>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button id="btn-zoom-selection" class="whitespace-nowrap text-[11px] bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 px-2.5 py-1.5 rounded-lg transition">선택구간 맞춤</button>
+                        <button id="btn-zoom-reset" class="whitespace-nowrap text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg transition">전체보기</button>
+                    </div>
+                </div>
+
+                <div class="flex justify-between text-xs text-slate-400 mb-2 font-mono">
+                    <span>시작: <strong id="label-start" class="text-emerald-400">00:00.0</strong></span>
+                    <span>현재: <strong id="label-current" class="text-white">00:00.0</strong></span>
+                    <span>종료: <strong id="label-end" class="text-rose-400">00:00.0</strong></span>
+                </div>
+
+                <div id="waveform-container" class="w-full h-44 bg-slate-950 rounded-xl overflow-hidden border border-slate-800 relative cursor-pointer">
+                    <canvas id="waveform-canvas" class="w-full h-full block"></canvas>
+                </div>
+
+                <!-- 확대 시 가로 탐색 스크롤 슬라이더 -->
+                <div id="pan-control-wrapper" class="hidden mt-3 flex items-center gap-2">
+                    <span class="text-[11px] text-slate-400 shrink-0">구간 이동</span>
+                    <input type="range" id="pan-slider" min="0" max="1000" value="0" class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500">
+                </div>
+
+                <p class="text-[11px] text-slate-500 mt-2 text-center">확대 버튼(또는 휠)으로 파형을 키우고 핸들을 드래그해 정밀하게 자르세요.</p>
+            </div>
+
+            <!-- 재생 컨트롤 및 미세 조정 -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <!-- 재생 버튼 그룹 -->
+                <div class="flex items-center justify-center gap-3">
+                    <button id="btn-play-selection" class="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 transition">
+                        <svg id="icon-play" class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path>
+                        </svg>
+                        <span id="play-btn-text">선택 구간 미리듣기</span>
+                    </button>
+                    <button id="btn-stop" class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-sm transition">
+                        정지
+                    </button>
+                </div>
+
+                <!-- 시작 / 종료 시간 미세 조정 버튼 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                    <!-- 시작점 미세 조정 -->
+                    <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-semibold text-emerald-400">시작 시점 조정</span>
+                            <button id="btn-set-start-now" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded">현재 위치로</button>
+                        </div>
+                        <div class="grid grid-cols-4 gap-1.5 text-xs font-mono">
+                            <button onclick="nudgeTime('start', -1.0)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">-1s</button>
+                            <button onclick="nudgeTime('start', -0.1)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">-0.1s</button>
+                            <button onclick="nudgeTime('start', 0.1)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">+0.1s</button>
+                            <button onclick="nudgeTime('start', 1.0)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">+1s</button>
+                        </div>
+                    </div>
+
+                    <!-- 종료점 미세 조정 -->
+                    <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-semibold text-rose-400">종료 시점 조정</span>
+                            <button id="btn-set-end-now" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded">현재 위치로</button>
+                        </div>
+                        <div class="grid grid-cols-4 gap-1.5 text-xs font-mono">
+                            <button onclick="nudgeTime('end', -1.0)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">-1s</button>
+                            <button onclick="nudgeTime('end', -0.1)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">-0.1s</button>
+                            <button onclick="nudgeTime('end', 0.1)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">+0.1s</button>
+                            <button onclick="nudgeTime('end', 1.0)" class="py-2 bg-slate-800 hover:bg-slate-700 rounded-lg">+1s</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 옵션 및 내보내기 카드 -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-4">
+                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                            <input type="checkbox" id="opt-fade-in" class="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-indigo-500">
+                            <span>페이드 인 (1초)</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                            <input type="checkbox" id="opt-fade-out" class="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-indigo-500">
+                            <span>페이드 아웃 (1초)</span>
+                        </label>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label for="export-format" class="text-xs text-slate-400">저장 형식:</label>
+                        <select id="export-format" class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none">
+                            <option value="original-lossless">원본 포맷 그대로 무손실 자르기</option>
+                            <option value="mp3-original">MP3 (원본 비트레이트 재인코딩)</option>
+                            <option value="mp3-320">MP3 (320kbps 최고음질)</option>
+                            <option value="mp3-192">MP3 (192kbps 표준)</option>
+                            <option value="mp3-128">MP3 (128kbps 용량절약)</option>
+                            <option value="wav">WAV (무손실 PCM)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button id="btn-export" class="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                    </svg>
+                    <span>선택 구간 자르기 및 다운로드</span>
+                </button>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- 하단 안내 -->
+    <footer class="py-4 text-center text-xs text-slate-500">
+        Web Audio API 기반 로컬 오디오 구간 편집기
+    </footer>
+
+    <script>
+        // 모바일 홈 화면 추가용 512x512 PNG 아이콘 등록 (시안 2-D)
+        (function setupHomeScreenIcon() {
+            try {
+                const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+                    <defs>
+                        <linearGradient id="bg2d" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#4F46E5"/>
+                            <stop offset="100%" stop-color="#0F172A"/>
+                        </linearGradient>
+                    </defs>
+                    <rect width="512" height="512" fill="url(#bg2d)"/>
+                    <rect x="64" y="92" width="268" height="114" rx="28" fill="#0F172A" stroke="#818CF8" stroke-width="6"/>
+                    <text x="198" y="175" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="76" fill="#FFFFFF" text-anchor="middle" letter-spacing="-1">MP3</text>
+                    <g transform="translate(364, 108)">
+                        <path d="M14,72 L14,14 L64,2 L64,58" fill="none" stroke="#34D399" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+                        <circle cx="2" cy="74" r="15" fill="#34D399"/>
+                        <circle cx="52" cy="60" r="15" fill="#34D399"/>
+                    </g>
+                    <g fill="#A5B4FC" opacity="0.55">
+                        <rect x="76" y="302" width="18" height="72" rx="9"/>
+                        <rect x="112" y="274" width="18" height="128" rx="9"/>
+                        <rect x="148" y="290" width="18" height="96" rx="9"/>
+                    </g>
+                    <g fill="#34D399">
+                        <rect x="216" y="268" width="18" height="140" rx="9"/>
+                        <rect x="252" y="292" width="18" height="92" rx="9"/>
+                    </g>
+                    <line x1="191" y1="242" x2="191" y2="438" stroke="#FBBF24" stroke-width="7" stroke-dasharray="12 10" stroke-linecap="round"/>
+                    <g transform="translate(356, 336) rotate(-135)">
+                        <path d="M-10,-8 L112,-40 C122,-43 128,-33 120,-24 L14,12 Z" fill="#FFFFFF"/>
+                        <path d="M-10,8 L112,40 C122,43 128,33 120,24 L14,-12 Z" fill="#CBD5E1"/>
+                        <circle cx="10" cy="0" r="7" fill="#0F172A"/>
+                        <circle cx="-45" cy="-32" r="28" fill="none" stroke="#FBBF24" stroke-width="16"/>
+                        <circle cx="-45" cy="32" r="28" fill="none" stroke="#FBBF24" stroke-width="16"/>
+                    </g>
+                </svg>`;
+
+                const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgMarkup);
+                const img = new Image();
+                img.onload = function () {
+                    try {
+                        const iconCanvas = document.createElement('canvas');
+                        iconCanvas.width = 512;
+                        iconCanvas.height = 512;
+                        const iconCtx = iconCanvas.getContext('2d');
+                        iconCtx.drawImage(img, 0, 0, 512, 512);
+
+                        const pngDataUrl = iconCanvas.toDataURL('image/png');
+                        const faviconEl = document.getElementById('app-favicon');
+                        const touchIconEl = document.getElementById('app-touch-icon');
+
+                        if (faviconEl) faviconEl.href = pngDataUrl;
+                        if (touchIconEl) touchIconEl.href = pngDataUrl;
+                    } catch (e) {}
+                };
+                img.src = svgUrl;
+            } catch (err) {}
+        })();
+
+        // 전역 상태 변수
+        let audioCtx = null;
+        let audioBuffer = null;
+        let sourceNode = null;
+        let isPlaying = false;
+        let playStartTime = 0;      // AudioContext 기준 재생 시작 시각
+        let playOffset = 0;         // 오디오 내 재생 시작 위치(초)
+        let currentPlayTime = 0;    // 현재 재생 헤드 위치(초)
+        let animFrameId = null;
+
+        let startTime = 0;          // 선택 시작 시간(초)
+        let endTime = 0;            // 선택 종료 시간(초)
+        let originalFileName = "audio";
+        let originalMimeType = "audio/mpeg";
+        let originalExtension = "mp3";
+        let isOriginalWav = false;
+        let originalBitrate = 192;  // 원본 추정 비트레이트(kbps)
+        let originalArrayBuffer = null; // 무손실 바이너리 커팅용 원본 데이터
+        let isOriginalMp3 = false;      // 원본 MP3 여부
+
+        // 줌 및 뷰포트(가시 영역) 상태
+        let zoomLevel = 1;          // 1x ~ 60x
+        let viewStart = 0;          // 현재 화면 왼쪽 끝 시간(초)
+        let viewEnd = 0;            // 현재 화면 오른쪽 끝 시간(초)
+
+        // 캔버스 및 드래그 상태
+        const canvas = document.getElementById('waveform-canvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('waveform-container');
+        const panWrapper = document.getElementById('pan-control-wrapper');
+        const panSlider = document.getElementById('pan-slider');
+        let draggingTarget = null;  // 'start' | 'end' | null
+
+        // UI 요소 참조
+        const uploadSection = document.getElementById('upload-section');
+        const loadingSection = document.getElementById('loading-section');
+        const loadingText = document.getElementById('loading-text');
+        const editorSection = document.getElementById('editor-section');
+        const audioInput = document.getElementById('audio-input');
+        const dropZone = document.getElementById('drop-zone');
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast-message');
+            document.getElementById('toast-text').textContent = msg;
+            toast.classList.remove('hidden');
+        }
+        function hideToast() {
+            document.getElementById('toast-message').classList.add('hidden');
+        }
+
+        function formatTime(sec) {
+            if (!isFinite(sec) || sec < 0) sec = 0;
+            const mins = Math.floor(sec / 60);
+            const secs = Math.floor(sec % 60);
+            const tenths = Math.floor((sec % 1) * 10);
+            return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+        }
+
+        audioInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                loadAudioFile(e.target.files[0]);
+            }
+        });
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-indigo-500', 'bg-slate-900');
+        });
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-indigo-500', 'bg-slate-900');
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-indigo-500', 'bg-slate-900');
+            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                loadAudioFile(e.target.files[0] || e.dataTransfer.files[0]);
+            }
+        });
+
+        document.getElementById('btn-new-file').addEventListener('click', () => {
+            stopAudio();
+            audioInput.value = '';
+            editorSection.classList.add('hidden');
+            document.getElementById('btn-new-file').classList.add('hidden');
+            uploadSection.classList.remove('hidden');
+            hideToast();
+        });
+
+        async function loadAudioFile(file) {
+            try {
+                hideToast();
+                stopAudio();
+                uploadSection.classList.add('hidden');
+                loadingSection.classList.remove('hidden');
+                loadingSection.classList.add('flex');
+                loadingText.textContent = "오디오 파형을 분석하는 중입니다...";
+
+                originalFileName = file.name.replace(/\.[^/.]+$/, "");
+                const extMatch = file.name.match(/\.([^/.]+)$/);
+                originalExtension = extMatch ? extMatch[1].toLowerCase() : "mp3";
+                originalMimeType = file.type || (originalExtension === "wav" ? "audio/wav" : "audio/mpeg");
+                document.getElementById('file-name').textContent = file.name;
+
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') {
+                    await audioCtx.resume();
+                }
+
+                const arrayBuffer = await file.arrayBuffer();
+                originalArrayBuffer = arrayBuffer.slice(0);
+                isOriginalMp3 = file.type === 'audio/mpeg' || file.type === 'audio/mp3' || /\.mp3$/i.test(file.name);
+                isOriginalWav = file.type === 'audio/wav' || file.type === 'audio/wave' || /\.wav$/i.test(file.name);
+                audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+                const rawKbps = (file.size * 8) / (audioBuffer.duration * 1000);
+                const standardRates = [64, 96, 112, 128, 160, 192, 224, 256, 320];
+                originalBitrate = standardRates.reduce((prev, curr) =>
+                    Math.abs(curr - rawKbps) < Math.abs(prev - rawKbps) ? curr : prev
+                );
+                if (rawKbps > 350) originalBitrate = 320;
+
+                const formatSelect = document.getElementById('export-format');
+                const losslessOption = formatSelect.querySelector('option[value="original-lossless"]');
+                const originalOption = formatSelect.querySelector('option[value="mp3-original"]');
+                const canLosslessCut = isOriginalMp3 || isOriginalWav;
+
+                if (originalOption) {
+                    originalOption.textContent = `MP3 (원본 비트레이트 재인코딩 · ${originalBitrate}kbps)`;
+                }
+                if (losslessOption) {
+                    losslessOption.disabled = !canLosslessCut;
+                    if (isOriginalMp3) {
+                        losslessOption.textContent = '원본 MP3 그대로 무손실 자르기';
+                    } else if (isOriginalWav) {
+                        losslessOption.textContent = `원본 WAV (${originalExtension.toUpperCase()}) 그대로 무손실 자르기`;
+                    } else {
+                        losslessOption.textContent = `원본 (${originalExtension.toUpperCase()}) 무손실 커팅 미지원 - 재인코딩 필요`;
+                    }
+                    formatSelect.value = canLosslessCut ? 'original-lossless' : 'mp3-original';
+                }
+
+                startTime = 0;
+                endTime = audioBuffer.duration;
+                currentPlayTime = 0;
+                zoomLevel = 1;
+                viewStart = 0;
+                viewEnd = audioBuffer.duration;
+                updateZoomUI();
+
+                loadingSection.classList.add('hidden');
+                loadingSection.classList.remove('flex');
+                editorSection.classList.remove('hidden');
+                document.getElementById('btn-new-file').classList.remove('hidden');
+
+                resizeCanvas();
+                updateTimeLabels();
+            } catch (err) {
+                console.error(err);
+                loadingSection.classList.add('hidden');
+                loadingSection.classList.remove('flex');
+                uploadSection.classList.remove('hidden');
+                showToast("오디오 파일을 읽을 수 없습니다. 지원되는 오디오 형식인지 확인해 주세요.");
+            }
+        }
+
+        function setZoom(newZoom, anchorTime = null) {
+            if (!audioBuffer) return;
+            const duration = audioBuffer.duration;
+            const maxZoom = Math.max(10, Math.min(60, duration * 2));
+            newZoom = Math.max(1, Math.min(maxZoom, newZoom));
+
+            if (anchorTime === null) {
+                anchorTime = (currentPlayTime >= viewStart && currentPlayTime <= viewEnd)
+                    ? currentPlayTime
+                    : (viewStart + viewEnd) / 2;
+            }
+
+            const oldSpan = viewEnd - viewStart;
+            const anchorRatio = oldSpan > 0 ? (anchorTime - viewStart) / oldSpan : 0.5;
+            const newSpan = duration / newZoom;
+
+            let newStart = anchorTime - anchorRatio * newSpan;
+            let newEnd = newStart + newSpan;
+
+            if (newStart < 0) {
+                newStart = 0;
+                newEnd = Math.min(duration, newSpan);
+            }
+            if (newEnd > duration) {
+                newEnd = duration;
+                newStart = Math.max(0, duration - newSpan);
+            }
+
+            zoomLevel = newZoom;
+            viewStart = newStart;
+            viewEnd = newEnd;
+
+            updateZoomUI();
+            drawWaveform();
+        }
+
+        function updateZoomUI() {
+            if (!audioBuffer) return;
+            document.getElementById('zoom-level-text').textContent = `${zoomLevel.toFixed(1)}x`;
+            const duration = audioBuffer.duration;
+            const span = viewEnd - viewStart;
+
+            if (zoomLevel > 1.01 && duration > span) {
+                panWrapper.classList.remove('hidden');
+                const progress = viewStart / (duration - span);
+                panSlider.value = Math.round(progress * 1000);
+            } else {
+                panWrapper.classList.add('hidden');
+                panSlider.value = 0;
+            }
+        }
+
+        document.getElementById('btn-zoom-in').addEventListener('click', () => {
+            setZoom(zoomLevel * 1.6);
+        });
+
+        document.getElementById('btn-zoom-out').addEventListener('click', () => {
+            setZoom(zoomLevel / 1.6);
+        });
+
+        document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+            if (!audioBuffer) return;
+            zoomLevel = 1;
+            viewStart = 0;
+            viewEnd = audioBuffer.duration;
+            updateZoomUI();
+            drawWaveform();
+        });
+
+        document.getElementById('btn-zoom-selection').addEventListener('click', () => {
+            if (!audioBuffer) return;
+            const duration = audioBuffer.duration;
+            const selSpan = Math.max(0.5, endTime - startTime);
+            const paddedSpan = Math.min(duration, selSpan * 1.3);
+            const center = (startTime + endTime) / 2;
+            viewStart = Math.max(0, center - paddedSpan / 2);
+            viewEnd = Math.min(duration, viewStart + paddedSpan);
+            if (viewEnd - viewStart < paddedSpan) {
+                viewStart = Math.max(0, viewEnd - paddedSpan);
+            }
+            zoomLevel = duration / (viewEnd - viewStart);
+            updateZoomUI();
+            drawWaveform();
+        });
+
+        panSlider.addEventListener('input', (e) => {
+            if (!audioBuffer) return;
+            const duration = audioBuffer.duration;
+            const span = viewEnd - viewStart;
+            const ratio = Number(e.target.value) / 1000;
+            viewStart = ratio * (duration - span);
+            viewEnd = viewStart + span;
+            drawWaveform();
+        });
+
+        container.addEventListener('wheel', (e) => {
+            if (!audioBuffer) return;
+            e.preventDefault();
+            const width = container.clientWidth;
+            const x = getPointerX(e);
+            const cursorTime = viewStart + (x / width) * (viewEnd - viewStart);
+            const factor = e.deltaY < 0 ? 1.35 : 1 / 1.35;
+            setZoom(zoomLevel * factor, cursorTime);
+        }, { passive: false });
+
+        function resizeCanvas() {
+            if (!audioBuffer) return;
+            const rect = container.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            drawWaveform();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        function drawWaveform() {
+            if (!audioBuffer) return;
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            const viewSpan = Math.max(0.01, viewEnd - viewStart);
+
+            ctx.clearRect(0, 0, width, height);
+
+            const timeToX = (t) => ((t - viewStart) / viewSpan) * width;
+            const startX = timeToX(startTime);
+            const endX = timeToX(endTime);
+            const playX = timeToX(currentPlayTime);
+
+            const visSelStart = Math.max(0, startX);
+            const visSelEnd = Math.min(width, endX);
+            if (visSelEnd > visSelStart) {
+                ctx.fillStyle = 'rgba(99, 102, 241, 0.16)';
+                ctx.fillRect(visSelStart, 0, visSelEnd - visSelStart, height);
+            }
+
+            const channelData = audioBuffer.getChannelData(0);
+            const sampleRate = audioBuffer.sampleRate;
+            const startSampleIdx = Math.max(0, Math.floor(viewStart * sampleRate));
+            const endSampleIdx = Math.min(channelData.length, Math.ceil(viewEnd * sampleRate));
+            const visibleSamples = Math.max(1, endSampleIdx - startSampleIdx);
+
+            const numBars = Math.min(450, Math.floor(width / 2));
+            const barWidth = width / numBars;
+            const step = visibleSamples / numBars;
+            const midY = height / 2;
+
+            for (let i = 0; i < numBars; i++) {
+                const s0 = Math.floor(startSampleIdx + i * step);
+                const s1 = Math.max(s0 + 1, Math.floor(startSampleIdx + (i + 1) * step));
+                const stride = Math.max(1, Math.floor((s1 - s0) / 120));
+                let peak = 0;
+                for (let j = s0; j < s1 && j < channelData.length; j += stride) {
+                    const val = Math.abs(channelData[j]);
+                    if (val > peak) peak = val;
+                }
+
+                const x = i * barWidth;
+                const barTime = viewStart + ((i + 0.5) / numBars) * viewSpan;
+                const barHeight = Math.max(3, peak * (height * 0.8));
+                const inSelection = barTime >= startTime && barTime <= endTime;
+
+                ctx.fillStyle = inSelection ? '#818cf8' : '#334155';
+                ctx.beginPath();
+                ctx.roundRect(x + 0.5, midY - barHeight / 2, Math.max(1.5, barWidth - 1), barHeight, 2);
+                ctx.fill();
+            }
+
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+            if (startX > 0) {
+                ctx.fillRect(0, 0, Math.min(width, startX), height);
+            }
+            if (endX < width) {
+                const maskStart = Math.max(0, endX);
+                ctx.fillRect(maskStart, 0, width - maskStart, height);
+            }
+
+            if (currentPlayTime >= viewStart && currentPlayTime <= viewEnd && currentPlayTime >= startTime && currentPlayTime <= endTime) {
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(playX, 0);
+                ctx.lineTo(playX, height);
+                ctx.stroke();
+            }
+
+            if (startX >= -14 && startX <= width + 14) {
+                drawHandle(startX, height, '#10b981', true);
+            }
+
+            if (endX >= -14 && endX <= width + 14) {
+                drawHandle(endX, height, '#f43f5e', false);
+            }
+        }
+
+        function drawHandle(x, height, color, isStart) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.stroke();
+
+            ctx.fillStyle = color;
+            const tabW = 14;
+            const tabH = 26;
+            const tabY = isStart ? 8 : height - tabH - 8;
+            ctx.beginPath();
+            ctx.roundRect(x - tabW / 2, tabY, tabW, tabH, 4);
+            ctx.fill();
+
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(x - 2, tabY + 7);
+            ctx.lineTo(x - 2, tabY + tabH - 7);
+            ctx.moveTo(x + 2, tabY + 7);
+            ctx.lineTo(x + 2, tabY + tabH - 7);
+            ctx.stroke();
+        }
+
+        function getPointerX(e) {
+            const rect = container.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            return Math.max(0, Math.min(rect.width, clientX - rect.left));
+        }
+
+        function handlePointerDown(e) {
+            if (!audioBuffer) return;
+            const width = container.clientWidth;
+            const viewSpan = viewEnd - viewStart;
+            const x = getPointerX(e);
+            const startX = ((startTime - viewStart) / viewSpan) * width;
+            const endX = ((endTime - viewStart) / viewSpan) * width;
+            const hitThreshold = 26;
+
+            const distStart = Math.abs(x - startX);
+            const distEnd = Math.abs(x - endX);
+
+            if (distStart <= hitThreshold && distStart <= distEnd) {
+                draggingTarget = 'start';
+            } else if (distEnd <= hitThreshold) {
+                draggingTarget = 'end';
+            } else {
+                const clickedTime = viewStart + (x / width) * viewSpan;
+                currentPlayTime = Math.max(startTime, Math.min(endTime, clickedTime));
+                updateTimeLabels();
+                drawWaveform();
+                if (isPlaying) {
+                    playSelection(currentPlayTime);
+                }
+            }
+        }
+
+        function handlePointerMove(e) {
+            if (!draggingTarget || !audioBuffer) return;
+            e.preventDefault();
+            const width = container.clientWidth;
+            const viewSpan = viewEnd - viewStart;
+            const x = getPointerX(e);
+            const time = viewStart + (x / width) * viewSpan;
+            const minGap = 0.05;
+
+            if (draggingTarget === 'start') {
+                startTime = Math.max(0, Math.min(endTime - minGap, time));
+                if (currentPlayTime < startTime) currentPlayTime = startTime;
+            } else if (draggingTarget === 'end') {
+                endTime = Math.min(audioBuffer.duration, Math.max(startTime + minGap, time));
+                if (currentPlayTime > endTime) currentPlayTime = endTime;
+            }
+
+            updateTimeLabels();
+            drawWaveform();
+        }
+
+        function handlePointerUp() {
+            if (draggingTarget) {
+                draggingTarget = null;
+                if (isPlaying) {
+                    playSelection(startTime);
+                }
+            }
+        }
+
+        container.addEventListener('mousedown', handlePointerDown);
+        window.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerUp);
+
+        container.addEventListener('touchstart', handlePointerDown, { passive: false });
+        window.addEventListener('touchmove', handlePointerMove, { passive: false });
+        window.addEventListener('touchend', handlePointerUp);
+
+        function updateTimeLabels() {
+            if (!audioBuffer) return;
+            document.getElementById('total-duration').textContent = formatTime(audioBuffer.duration);
+            document.getElementById('selected-duration').textContent = formatTime(endTime - startTime);
+            document.getElementById('label-start').textContent = formatTime(startTime);
+            document.getElementById('label-end').textContent = formatTime(endTime);
+            document.getElementById('label-current').textContent = formatTime(currentPlayTime);
+        }
+
+        function nudgeTime(target, delta) {
+            if (!audioBuffer) return;
+            const minGap = 0.2;
+            if (target === 'start') {
+                startTime = Math.max(0, Math.min(endTime - minGap, startTime + delta));
+                currentPlayTime = startTime;
+            } else {
+                endTime = Math.min(audioBuffer.duration, Math.max(startTime + minGap, endTime + delta));
+            }
+            updateTimeLabels();
+            drawWaveform();
+            if (isPlaying) playSelection(startTime);
+        }
+
+        document.getElementById('btn-set-start-now').addEventListener('click', () => {
+            if (!audioBuffer) return;
+            startTime = Math.min(endTime - 0.2, currentPlayTime);
+            updateTimeLabels();
+            drawWaveform();
+        });
+
+        document.getElementById('btn-set-end-now').addEventListener('click', () => {
+            if (!audioBuffer) return;
+            endTime = Math.max(startTime + 0.2, currentPlayTime);
+            updateTimeLabels();
+            drawWaveform();
+        });
+
+        document.getElementById('btn-play-selection').addEventListener('click', () => {
+            if (isPlaying) {
+                stopAudio();
+            } else {
+                const startFrom = (currentPlayTime >= startTime && currentPlayTime < endTime - 0.05)
+                    ? currentPlayTime
+                    : startTime;
+                playSelection(startFrom);
+            }
+        });
+
+        document.getElementById('btn-stop').addEventListener('click', () => {
+            stopAudio();
+            currentPlayTime = startTime;
+            updateTimeLabels();
+            drawWaveform();
+        });
+
+        async function playSelection(offsetTime) {
+            if (!audioBuffer) return;
+            stopAudio();
+
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+
+            sourceNode = audioCtx.createBufferSource();
+            sourceNode.buffer = audioBuffer;
+            sourceNode.connect(audioCtx.destination);
+
+            const duration = endTime - offsetTime;
+            if (duration <= 0) return;
+
+            playStartTime = audioCtx.currentTime;
+            playOffset = offsetTime;
+            isPlaying = true;
+
+            document.getElementById('play-btn-text').textContent = "일시정지";
+            sourceNode.start(0, offsetTime, duration);
+
+            sourceNode.onended = () => {
+                if (isPlaying) {
+                    stopAudio();
+                    currentPlayTime = startTime;
+                    updateTimeLabels();
+                    drawWaveform();
+                }
+            };
+
+            updatePlayhead();
+        }
+
+        function stopAudio() {
+            isPlaying = false;
+            if (animFrameId) cancelAnimationFrame(animFrameId);
+            if (sourceNode) {
+                try {
+                    sourceNode.onended = null;
+                    sourceNode.stop();
+                } catch (e) {}
+                sourceNode = null;
+            }
+            document.getElementById('play-btn-text').textContent = "선택 구간 미리듣기";
+        }
+
+        function updatePlayhead() {
+            if (!isPlaying) return;
+            const elapsed = audioCtx.currentTime - playStartTime;
+            currentPlayTime = playOffset + elapsed;
+
+            if (zoomLevel > 1.01 && currentPlayTime > viewEnd && currentPlayTime < endTime) {
+                const span = viewEnd - viewStart;
+                viewStart = Math.min(audioBuffer.duration - span, currentPlayTime - span * 0.2);
+                viewEnd = viewStart + span;
+                updateZoomUI();
+            }
+
+            if (currentPlayTime >= endTime) {
+                stopAudio();
+                currentPlayTime = startTime;
+            }
+            updateTimeLabels();
+            drawWaveform();
+            if (isPlaying) {
+                animFrameId = requestAnimationFrame(updatePlayhead);
+            }
+        }
+
+        document.getElementById('btn-export').addEventListener('click', async () => {
+            if (!audioBuffer) return;
+            stopAudio();
+
+            const btnExport = document.getElementById('btn-export');
+            const originalHTML = btnExport.innerHTML;
+            btnExport.disabled = true;
+            btnExport.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div><span>오디오 처리 중...</span>`;
+
+            setTimeout(() => {
+                try {
+                    const sampleRate = audioBuffer.sampleRate;
+                    const startSample = Math.floor(startTime * sampleRate);
+                    const endSample = Math.floor(endTime * sampleRate);
+                    const frameCount = endSample - startSample;
+
+                    if (frameCount <= 0) {
+                        throw new Error("유효하지 않은 구간입니다.");
+                    }
+
+                    const format = document.getElementById('export-format').value;
+                    const applyFadeIn = document.getElementById('opt-fade-in').checked;
+                    const applyFadeOut = document.getElementById('opt-fade-out').checked;
+
+                    let blob, ext, modeLabel = '';
+
+                    if (format === 'original-lossless' && originalArrayBuffer && (isOriginalMp3 || isOriginalWav)) {
+                        if (applyFadeIn || applyFadeOut) {
+                            const trimmedBuffer = buildFadedBuffer(audioBuffer, startSample, endSample, applyFadeIn, applyFadeOut);
+                            if (isOriginalWav) {
+                                blob = encodeWAV(trimmedBuffer);
+                                ext = originalExtension || 'wav';
+                                modeLabel = ` (페이드 적용 · ${ext.toUpperCase()} 무손실 PCM)`;
+                            } else {
+                                blob = encodeMP3(trimmedBuffer, Math.max(originalBitrate, 320));
+                                ext = 'mp3';
+                                modeLabel = ' (페이드 적용 · 320kbps)';
+                            }
+                        } else if (isOriginalMp3) {
+                            blob = losslessCutMP3(originalArrayBuffer, startTime, endTime, originalMimeType);
+                            ext = originalExtension || 'mp3';
+                            modeLabel = ` (원본 ${ext.toUpperCase()} 무손실 커팅)`;
+                        } else if (isOriginalWav) {
+                            blob = losslessCutWAV(originalArrayBuffer, startTime, endTime, originalMimeType);
+                            ext = originalExtension || 'wav';
+                            modeLabel = ` (원본 ${ext.toUpperCase()} 무손실 커팅)`;
+                        }
+                    } else {
+                        const trimmedBuffer = buildFadedBuffer(audioBuffer, startSample, endSample, applyFadeIn, applyFadeOut);
+                        if (format.startsWith('mp3') && typeof lamejs !== 'undefined') {
+                            let targetBitrate = originalBitrate;
+                            if (format === 'mp3-320') targetBitrate = 320;
+                            else if (format === 'mp3-192') targetBitrate = 192;
+                            else if (format === 'mp3-128') targetBitrate = 128;
+
+                            blob = encodeMP3(trimmedBuffer, targetBitrate);
+                            ext = 'mp3';
+                            modeLabel = ` (${targetBitrate}kbps)`;
+                        } else {
+                            blob = encodeWAV(trimmedBuffer);
+                            ext = 'wav';
+                            modeLabel = ' (무손실 WAV)';
+                        }
+                    }
+
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.style.display = 'none';
+                    a.href = url;
+                    a.download = `${originalFileName}_cut.${ext}`;
+                    document.body.appendChild(a);
+                    a.click();
+                    setTimeout(() => {
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    }, 100);
+
+                    showToast(`편집 완료! '${originalFileName}_cut.${ext}'${modeLabel} 저장됨`);
+                } catch (err) {
+                    console.error(err);
+                    showToast("파일 저장 중 오류가 발생했습니다.");
+                } finally {
+                    btnExport.disabled = false;
+                    btnExport.innerHTML = originalHTML;
+                }
+            }, 50);
+        });
+
+        function buildFadedBuffer(sourceBuffer, startSample, endSample, applyFadeIn, applyFadeOut) {
+            const sampleRate = sourceBuffer.sampleRate;
+            const numChannels = sourceBuffer.numberOfChannels;
+            const frameCount = endSample - startSample;
+            const trimmedBuffer = audioCtx.createBuffer(numChannels, frameCount, sampleRate);
+            const fadeSamples = Math.min(Math.floor(sampleRate * 1.0), Math.floor(frameCount / 2));
+
+            for (let ch = 0; ch < numChannels; ch++) {
+                const srcData = sourceBuffer.getChannelData(ch);
+                const dstData = trimmedBuffer.getChannelData(ch);
+
+                for (let i = 0; i < frameCount; i++) {
+                    let sample = srcData[startSample + i];
+
+                    if (applyFadeIn && i < fadeSamples) {
+                        sample *= (i / fadeSamples);
+                    }
+                    if (applyFadeOut && i >= frameCount - fadeSamples) {
+                        sample *= ((frameCount - i) / fadeSamples);
+                    }
+                    dstData[i] = sample;
+                }
+            }
+            return trimmedBuffer;
+        }
+
+        // 100% 무손실 MP3 바이너리 프레임 커팅
+        function losslessCutMP3(arrayBuffer, startSec, endSec, mimeType = 'audio/mpeg') {
+            const bytes = new Uint8Array(arrayBuffer);
+            const len = bytes.length;
+            let offset = 0;
+            let id3v2Header = null;
+            let audioEndLimit = len;
+
+            if (len >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+                const hasFooter = (bytes[5] & 0x10) !== 0;
+                const tagSize = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) | ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
+                const totalTagLen = Math.min(len, 10 + tagSize + (hasFooter ? 10 : 0));
+                id3v2Header = bytes.subarray(0, totalTagLen);
+                offset = totalTagLen;
+            }
+
+            let id3v1Footer = null;
+            if (len - offset >= 128 && bytes[len - 128] === 0x54 && bytes[len - 127] === 0x41 && bytes[len - 126] === 0x47) {
+                id3v1Footer = bytes.subarray(len - 128, len);
+                audioEndLimit = len - 128;
+            }
+
+            const bitratesV1L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+            const bitratesV2L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+            const sampleRatesTable = {
+                3: [44100, 48000, 32000],
+                2: [22050, 24000, 16000],
+                0: [11025, 12000, 8000]
+            };
+
+            const chunks = [];
+            if (id3v2Header) {
+                chunks.push(id3v2Header);
+            }
+
+            let collectedFrames = 0;
+            let currentTime = 0;
+
+            while (offset + 4 <= audioEndLimit) {
+                if (bytes[offset] !== 0xFF || (bytes[offset + 1] & 0xE0) !== 0xE0) {
+                    offset++;
+                    continue;
+                }
+
+                const versionBits = (bytes[offset + 1] >> 3) & 0x03;
+                const layerBits = (bytes[offset + 1] >> 1) & 0x03;
+                const bitrateIdx = (bytes[offset + 2] >> 4) & 0x0F;
+                const sampleRateIdx = (bytes[offset + 2] >> 2) & 0x03;
+                const paddingBit = (bytes[offset + 2] >> 1) & 0x01;
+
+                if (versionBits === 1 || layerBits !== 1 || bitrateIdx === 0 || bitrateIdx === 15 || sampleRateIdx === 3) {
+                    offset++;
+                    continue;
+                }
+
+                const isV1 = versionBits === 3;
+                const bitrate = (isV1 ? bitratesV1L3[bitrateIdx] : bitratesV2L3[bitrateIdx]) * 1000;
+                const sampleRate = sampleRatesTable[versionBits][sampleRateIdx];
+                const samplesPerFrame = isV1 ? 1152 : 576;
+                const frameLength = Math.floor((samplesPerFrame / 8 * bitrate) / sampleRate) + paddingBit;
+
+                if (frameLength < 4 || offset + frameLength > audioEndLimit) {
+                    offset++;
+                    continue;
+                }
+
+                const frameDuration = samplesPerFrame / sampleRate;
+                const frameStart = currentTime;
+                const frameEnd = currentTime + frameDuration;
+
+                const isVbrHeader = collectedFrames === 0 && (
+                    (offset + 40 < audioEndLimit && (
+                        (bytes[offset + 36] === 0x58 && bytes[offset + 37] === 0x69 && bytes[offset + 38] === 0x6E && bytes[offset + 39] === 0x67) ||
+                        (bytes[offset + 36] === 0x49 && bytes[offset + 37] === 0x6E && bytes[offset + 38] === 0x66 && bytes[offset + 39] === 0x6F)
+                    )) ||
+                    (offset + 25 < audioEndLimit && (
+                        (bytes[offset + 21] === 0x58 && bytes[offset + 22] === 0x69 && bytes[offset + 23] === 0x6E && bytes[offset + 24] === 0x67) ||
+                        (bytes[offset + 21] === 0x49 && bytes[offset + 22] === 0x6E && bytes[offset + 23] === 0x66 && bytes[offset + 24] === 0x6F)
+                    ))
+                );
+
+                if (!isVbrHeader) {
+                    if (frameEnd > startSec && frameStart < endSec) {
+                        chunks.push(bytes.subarray(offset, offset + frameLength));
+                        collectedFrames++;
+                    }
+                    currentTime = frameEnd;
+                }
+
+                offset += frameLength;
+            }
+
+            if (collectedFrames === 0) {
+                throw new Error("MP3 프레임을 추출할 수 없습니다.");
+            }
+
+            if (id3v1Footer) {
+                chunks.push(id3v1Footer);
+            }
+
+            return new Blob(chunks, { type: mimeType });
+        }
+
+        // 원본 WAV 포맷 그대로 바이트 단위 무손실 커팅
+        function losslessCutWAV(arrayBuffer, startSec, endSec, mimeType = 'audio/wav') {
+            const view = new DataView(arrayBuffer);
+            const bytes = new Uint8Array(arrayBuffer);
+            if (bytes.length < 44 || view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) {
+                throw new Error("유효한 WAV 헤더가 아닙니다.");
+            }
+
+            let fmtChunk = null;
+            let dataOffset = -1;
+            let dataSize = 0;
+            let offset = 12;
+
+            while (offset + 8 <= bytes.length) {
+                const chunkId = view.getUint32(offset, false);
+                const chunkSize = view.getUint32(offset + 4, true);
+                const chunkDataStart = offset + 8;
+
+                if (chunkId === 0x666d7420) {
+                    fmtChunk = bytes.slice(offset, chunkDataStart + chunkSize);
+                } else if (chunkId === 0x64617461) {
+                    dataOffset = chunkDataStart;
+                    dataSize = Math.min(chunkSize, bytes.length - chunkDataStart);
+                    break;
+                }
+
+                offset = chunkDataStart + chunkSize + (chunkSize % 2);
+            }
+
+            if (!fmtChunk || dataOffset < 0 || dataSize <= 0) {
+                throw new Error("WAV 포맷 또는 데이터 청크를 찾을 수 없습니다.");
+            }
+
+            const fmtView = new DataView(fmtChunk.buffer, fmtChunk.byteOffset, fmtChunk.byteLength);
+            const sampleRate = fmtView.getUint32(14, true);
+            const byteRate = fmtView.getUint32(18, true);
+            const blockAlign = fmtView.getUint16(22, true);
+
+            if (!blockAlign || !byteRate || !sampleRate) {
+                throw new Error("WAV 샘플레이트 또는 블록 정렬 정보가 올바르지 않습니다.");
+            }
+
+            const totalBlocks = Math.floor(dataSize / blockAlign);
+            const startBlock = Math.max(0, Math.min(totalBlocks, Math.floor(startSec * sampleRate)));
+            const endBlock = Math.max(startBlock, Math.min(totalBlocks, Math.ceil(endSec * sampleRate)));
+            const cutBlocks = endBlock - startBlock;
+
+            if (cutBlocks <= 0) {
+                throw new Error("선택한 구간의 WAV 샘플이 없습니다.");
+            }
+
+            const cutDataBytes = cutBlocks * blockAlign;
+            const cutDataSlice = bytes.subarray(dataOffset + startBlock * blockAlign, dataOffset + endBlock * blockAlign);
+
+            const headerSize = 12 + fmtChunk.length + 8;
+            const outBuffer = new ArrayBuffer(headerSize + cutDataBytes);
+            const outView = new DataView(outBuffer);
+            const outBytes = new Uint8Array(outBuffer);
+
+            outView.setUint32(0, 0x52494646, false);
+            outView.setUint32(4, 4 + fmtChunk.length + 8 + cutDataBytes, true);
+            outView.setUint32(8, 0x57415645, false);
+
+            outBytes.set(fmtChunk, 12);
+
+            const dataHeaderOffset = 12 + fmtChunk.length;
+            outView.setUint32(dataHeaderOffset, 0x64617461, false);
+            outView.setUint32(dataHeaderOffset + 4, cutDataBytes, true);
+            outBytes.set(cutDataSlice, dataHeaderOffset + 8);
+
+            return new Blob([outBuffer], { type: mimeType });
+        }
+
+        function floatTo16BitPCM(float32Array) {
+            const int16 = new Int16Array(float32Array.length);
+            for (let i = 0; i < float32Array.length; i++) {
+                const s = Math.max(-1, Math.min(1, float32Array[i]));
+                int16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+            }
+            return int16;
+        }
+
+        function encodeMP3(buffer, bitrate = 192) {
+            const channels = Math.min(2, buffer.numberOfChannels);
+            const sampleRate = buffer.sampleRate;
+            const mp3encoder = new lamejs.Mp3Encoder(channels, sampleRate, bitrate);
+            const mp3Data = [];
+
+            const left = floatTo16BitPCM(buffer.getChannelData(0));
+            const right = channels > 1 ? floatTo16BitPCM(buffer.getChannelData(1)) : left;
+
+            const sampleBlockSize = 1152;
+            for (let i = 0; i < left.length; i += sampleBlockSize) {
+                const leftChunk = left.subarray(i, i + sampleBlockSize);
+                const rightChunk = right.subarray(i, i + sampleBlockSize);
+                const mp3buf = channels === 1
+                    ? mp3encoder.encodeBuffer(leftChunk)
+                    : mp3encoder.encodeBuffer(leftChunk, rightChunk);
+                if (mp3buf.length > 0) {
+                    mp3Data.push(mp3buf);
+                }
+            }
+            const mp3buf = mp3encoder.flush();
+            if (mp3buf.length > 0) {
+                mp3Data.push(mp3buf);
+            }
+            return new Blob(mp3Data, { type: 'audio/mp3' });
+        }
+
+        function encodeWAV(buffer) {
+            const numChannels = buffer.numberOfChannels;
+            const sampleRate = buffer.sampleRate;
+            const format = 1;
+            const bitDepth = 16;
+
+            const result = new Float32Array(buffer.length * numChannels);
+            for (let channel = 0; channel < numChannels; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                for (let i = 0; i < buffer.length; i++) {
+                    result[i * numChannels + channel] = channelData[i];
+                }
+            }
+
+            const dataLength = result.length * 2;
+            const arrayBuffer = new ArrayBuffer(44 + dataLength);
+            const view = new DataView(arrayBuffer);
+
+            const writeString = (offset, string) => {
+                for (let i = 0; i < string.length; i++) {
+                    view.setUint8(offset + i, string.charCodeAt(i));
+                }
+            };
+
+            writeString(0, 'RIFF');
+            view.setUint32(4, 36 + dataLength, true);
+            writeString(8, 'WAVE');
+            writeString(12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, format, true);
+            view.setUint16(22, numChannels, true);
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * numChannels * (bitDepth / 8), true);
+            view.setUint16(32, numChannels * (bitDepth / 8), true);
+            view.setUint16(34, bitDepth, true);
+            writeString(36, 'data');
+            view.setUint32(40, dataLength, true);
+
+            let offset = 44;
+            for (let i = 0; i < result.length; i++, offset += 2) {
+                const s = Math.max(-1, Math.min(1, result[i]));
+                view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+            }
+
+            return new Blob([arrayBuffer], { type: 'audio/wav' });
+        }
+    </script>
+</body>
+</html>
